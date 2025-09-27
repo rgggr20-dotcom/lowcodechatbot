@@ -2,8 +2,8 @@ import os, json, time, uuid, re
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Lapor Kerusakan (Tahan-404)")
+st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="📎")
+st.title("🛠️ Chatbot Lapor Kerusakan")
 
 AGENCY_MAP = {
     "jalan_berlubang":  {"nama": "Dinas Bina Marga / PU",          "kontak": "bina-marga@pemda.go.id"},
