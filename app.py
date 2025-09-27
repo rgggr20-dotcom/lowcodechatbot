@@ -52,7 +52,7 @@ def call_ollama(model: str, prompt: str) -> str | None:
     if DEBUG: st.sidebar.write({"ollama_error": str(e)})
     return None
 
-def call_hf_interface(model_id: str, prompt: str) -> str | None:
+def call_hf_inference(model_id: str, prompt: str) -> str | None:
   if not HF_TOKEN: return None
   try:
     headers = {"Authorization": f"Bearer {HF_TOKEN}"}
