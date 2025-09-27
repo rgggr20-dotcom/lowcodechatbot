@@ -109,7 +109,7 @@ def llm_json(text: str) -> dict | None:
     return data
   except Exception as e:
     if DEBUG: st.sidebar.write({"json_parse_error": str(e), "raw": raw[:500]})
-      return None
+    return None
 
 def ticket_id():
   return "TCK-" + time.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
