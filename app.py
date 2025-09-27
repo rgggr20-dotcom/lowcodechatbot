@@ -15,7 +15,7 @@ AGENCY_MAP = {
 CATEGORIES = list(AGENCY_MAP.keys())
 
 OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1:8b-instruct")
+OLLAMA_MODEL = "qwen2.5:3b-instruct" 
 HF_TOKEN     = st.secrets.get("HF_API_TOKEN", None)
 HF_MODEL_ID  = st.secrets.get("HF_MODEL_ID", "mistralai/Mistral-7B-Instruct-v0.3")
 
