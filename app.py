@@ -3,7 +3,23 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Lapor Kerusakan (HF Space Only)")
+st.title("🛠️ Chatbot Lapor Kerusakan — LLM (HF Inference API)")
+
+# ========== Konfigurasi ==========
+HF_TOKEN = st.secrets.get("HF_API_TOKEN", "").strip()
+DEBUG    = st.sidebar.toggle("Debug mode", value=True)
+
+# Daftar model ringan/umum yang biasanya tersedia di Inference API (tanpa gating).
+# Urutan = prioritas. App akan memilih yang pertama berhasil.
+CANDIDATE_MODELS = [
+    "Qwen/Qwen2.5-1.5B-Instruct",
+    "microsoft/Phi-3-mini-4k-instruct",
+    "Qwen/Qwen2.5-3B-Instruct",
+    "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+]
+
+# Kalau mau paksakan model tertentu, isi di secrets: FORCE_MODEL_ID
+FORCE_MODEL = st.secrets.get("FORCE_MODEL_ID", "").strip() or None
 
 AGENCY_MAP = {
     "jalan_berlubang":  {"nama": "Dinas Bina Marga / PU",          "kontak": "bina-marga@pemda.go.id"},
@@ -12,10 +28,7 @@ AGENCY_MAP = {
     "sampah_menumpuk":  {"nama": "DLH / Dinas Kebersihan",          "kontak": "dlh@pemda.go.id"},
     "tidak_tahu":       {"nama": "Pusat Layanan Publik",            "kontak": "contact-center@pemda.go.id"},
 }
-CATEGORIES = set(AGENCY_MAP.keys())
-
-SPACE_URL = st.secrets.get("HF_SPACE_URL", "").strip()  # ex: https://username-space.hf.space
-DEBUG = st.sidebar.toggle("Debug mode", value=False)
+CATEGORIES = {"jalan_berlubang","lampu_jalan_mati","rambu_rusak","sampah_menumpuk","tidak_tahu"}
 
 SYSTEM = (
     "Kamu adalah asisten pelapor kerusakan publik di Indonesia.\n"
@@ -31,9 +44,7 @@ SYSTEM = (
     "Jika ragu kategori, gunakan \"tidak_tahu\". Jangan keluarkan teks di luar JSON."
 )
 
-def user_prompt(text: str) -> str:
-    return f"Teks: {text}\n\nBalas HANYA JSON (tanpa markdown):"
-
+# ========== Util UI & Normalisasi ==========
 def ticket_id() -> str:
     return "TCK-" + time.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
 
@@ -54,6 +65,9 @@ def normalize_yesno(s: str) -> str:
     if s in {"n","no","tidak","jangan","batal","cancel","nggak","ga","gak"}:  return "no"
     return ""
 
+def user_prompt(text: str) -> str:
+    return f"Teks: {text}\n\nBalas HANYA JSON (tanpa markdown):"
+
 def _extract_json_block(text: str) -> str | None:
     s = (text or "").strip().strip("`").strip()
     if s.count("{") and s.count("}"):
@@ -61,71 +75,103 @@ def _extract_json_block(text: str) -> str | None:
     m = re.search(r"\{[\s\S]*\}", s)
     return m.group(0) if m else None
 
-def call_hf_space(prompt: str) -> str | None:
-    if not SPACE_URL: return None
-    body = {
+def _normalize_llm_json(data: dict) -> dict:
+    cat = data.get("category", data.get("kategori"))
+    stt = data.get("street",   data.get("jalan"))
+    cty = data.get("city",     data.get("kota"))
+    prv = data.get("province", data.get("provinsi"))
+    conf = data.get("confidence", 0.5)
+    try: conf = float(conf)
+    except: conf = 0.5
+    if cat not in CATEGORIES:
+        cat = "tidak_tahu"
+    for k in ("street","city","province","rationale"):
+        if k in data and isinstance(data[k], str) and not data[k].strip():
+            data[k] = None if k != "rationale" else ""
+    return {"category":cat, "street":stt, "city":cty, "province":prv, "confidence":conf,
+            "rationale": data.get("rationale","")}
+
+# ========== HF Inference API ==========
+def hf_generate(model_id: str, prompt: str) -> tuple[int, str | None]:
+    """Return (status_code, text_or_none)."""
+    if not HF_TOKEN:
+        return (401, None)
+    url = f"https://api-inference.huggingface.co/models/{model_id}"
+    headers = {
+        "Authorization": f"Bearer {HF_TOKEN}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    payload = {
         "inputs": f"[SYSTEM]\n{SYSTEM}\n\n[USER]\n{prompt}\n\n[ASSISTANT]\n",
-        "parameters": {"max_new_tokens": 320, "temperature": 0.15}
+        "parameters": {
+            "max_new_tokens": 320,
+            "temperature": 0.15,
+            "return_full_text": False
+        },
+        "options": {"wait_for_model": True}
     }
     try:
-        url = SPACE_URL.rstrip("/") + "/generate"
-        r = requests.post(url, json=body, timeout=90)
-        if r.status_code == 404:
-            url2 = SPACE_URL.rstrip("/") + "/v1/chat/completions"
-            alt = {
-                "model": "space-model",
-                "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":prompt}],
-                "temperature": 0.15, "max_tokens": 320
-            }
-            r2 = requests.post(url2, json=alt, timeout=90)
-            if r2.ok:
-                data = r2.json()
-                return data["choices"][0]["message"]["content"].strip()
-            r3 = requests.post(SPACE_URL, json={"data":[body["inputs"]]}, timeout=90)
-            if r3.ok:
-                data = r3.json()
-                if isinstance(data, dict):
-                    out = data.get("data", [""])[0]
-                    return str(out).strip()
-            return None
-        r.raise_for_status()
+        r = requests.post(url, headers=headers, json=payload, timeout=120)
+        status = r.status_code
+        if status != 200:
+            return (status, None)
         data = r.json()
-        if isinstance(data, dict):
-            out = data.get("generated_text") or data.get("text")
-            if out: return out.strip()
-        if isinstance(data, list) and data and isinstance(data[0], dict):
-            out = data[0].get("generated_text") or data[0].get("text")
-            if out: return out.strip()
-        return r.text.strip()
+        if isinstance(data, list) and data:
+            if "generated_text" in data[0]:
+                out = data[0]["generated_text"]
+                return (status, out.split("[ASSISTANT]")[-1].strip())
+        if isinstance(data, dict) and "generated_text" in data:
+            return (status, str(data["generated_text"]).split("[ASSISTANT]")[-1].strip())
+        # beberapa model mengembalikan string polos
+        if isinstance(data, str):
+            return (status, data.strip())
+        return (status, None)
     except Exception as e:
-        if DEBUG: st.sidebar.write({"hf_space_error": str(e)})
-        return None
+        if DEBUG: st.sidebar.write({"hf_exc": str(e), "model": model_id})
+        return (599, None)
+
+def pick_working_model() -> str | None:
+    """Tes daftar model dan kembalikan yang pertama sukses (HTTP 200 & ada teks)."""
+    tests = [FORCE_MODEL] if FORCE_MODEL else CANDIDATE_MODELS
+    for mid in tests:
+        if not mid: continue
+        code, txt = hf_generate(mid, "Balas hanya JSON: {\"ok\": true}")
+        if DEBUG: st.sidebar.write({"probe": mid, "status": code, "got_text": bool(txt)})
+        if code == 200 and txt:
+            return mid
+    return None
+
+# ========== Orkestrasi ==========
+if "llm_model" not in st.session_state:
+    if not HF_TOKEN:
+        st.error("Secret HF_API_TOKEN belum diisi. Tambahkan di Settings → Secrets.")
+        st.stop()
+    chosen = pick_working_model()
+    if not chosen:
+        st.error("Tidak ada model HF Inference API yang aktif (404/401/503). Coba ganti token atau tunggu sebentar.")
+        if DEBUG:
+            st.sidebar.write({"candidates": CANDIDATE_MODELS, "forced": FORCE_MODEL})
+        st.stop()
+    st.session_state.llm_model = chosen
 
 def infer_json(text: str) -> dict | None:
-    raw = call_hf_space(user_prompt(text))
-    if not raw: return None
+    prompt = user_prompt(text)
+    code, raw = hf_generate(st.session_state.llm_model, prompt)
+    if DEBUG: st.sidebar.write({"infer_status": code, "model": st.session_state.llm_model})
+    if code != 200 or not raw:
+        return None
     jb = _extract_json_block(raw) or raw
     try:
         data = json.loads(jb)
     except Exception:
-        if DEBUG: st.sidebar.write({"space_json_error":"parse fail","raw": raw[:400]})
+        if DEBUG: st.sidebar.write({"json_parse_error": "parse fail", "raw": raw[:400]})
         return None
-    # normalisasi + validasi minimal
-    cat = data.get("category")
-    if cat not in CATEGORIES:
-        data["category"] = "tidak_tahu"
-    try:
-        data["confidence"] = float(data.get("confidence", 0.5))
-    except Exception:
-        data["confidence"] = 0.5
-    for k in ("street","city","province","rationale"):
-        if k in data and isinstance(data[k], str) and not data[k].strip():
-            data[k] = None if k != "rationale" else ""
-    return data
+    return _normalize_llm_json(data)
 
-# ===== State =====
+# ========== State & UI ==========
 if "messages" not in st.session_state: st.session_state.messages = []
-if "pending"  not in st.session_state: st.session_state.pending  = None  # dict hasil LLM + teks asli
+if "pending"  not in st.session_state: st.session_state.pending  = None
 
 for role, content in st.session_state.messages:
     with st.chat_message(role): st.write(content)
@@ -157,7 +203,7 @@ if user_text:
             merged = (st.session_state.pending.get("_raw_text","") + ". " + user_text).strip()
             data = infer_json(merged)
             if not data:
-                msg = "Maaf, saya belum bisa memahami. Tolong lengkapi kategori/jalan/kota/provinsi."
+                msg = "Model belum merespons atau JSON tidak valid. Mohon lengkapi kategori/jalan/kota/provinsi."
                 st.session_state.messages.append(("assistant", msg))
                 with st.chat_message("assistant"): st.write(msg)
             else:
@@ -175,8 +221,10 @@ if user_text:
         data = infer_json(user_text)
         if not data:
             msg = (
-                "Model belum merespons/JSON tidak valid. Pastikan **HF_SPACE_URL** benar dan Space sedang *Running*.\n"
-                "Atau tuliskan ulang dengan menyertakan kategori/jalan/kota/provinsi."
+                "Model belum merespons atau JSON tidak valid.\n"
+                "• Pastikan HF_API_TOKEN (Read) benar.\n"
+                "• Model public & tidak digate.\n"
+                "• Coba lagi (server bisa warming-up)."
             )
             st.session_state.messages.append(("assistant", msg))
             with st.chat_message("assistant"): st.write(msg)
@@ -192,11 +240,14 @@ if user_text:
             st.session_state.messages.append(("assistant", reply))
             with st.chat_message("assistant"): st.write(reply)
 
-# ===== Debug =====
+# ========== Diagnostics ==========
 if DEBUG:
     st.sidebar.markdown("### Diagnostics")
     st.sidebar.write({
-        "SPACE_URL": SPACE_URL,
+        "HF_TOKEN?": bool(HF_TOKEN),
+        "FORCE_MODEL": FORCE_MODEL,
+        "CANDIDATES": CANDIDATE_MODELS,
+        "ACTIVE_MODEL": st.session_state.get("llm_model"),
         "pending": st.session_state.pending
     })
     if st.sidebar.button("Self-test"):
