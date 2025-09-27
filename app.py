@@ -2,10 +2,9 @@ import os, json, time, uuid, re
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🗿")
-st.title("🛠️ Chatbot Lapor Kerusakan")
+st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
+st.title("🛠️ Chatbot Lapor Kerusakan (HF Space Only)")
 
-# ===== Instansi tujuan =====
 AGENCY_MAP = {
     "jalan_berlubang":  {"nama": "Dinas Bina Marga / PU",          "kontak": "bina-marga@pemda.go.id"},
     "lampu_jalan_mati": {"nama": "Dinas Perhubungan (PJU)",         "kontak": "dishub@pemda.go.id"},
@@ -13,33 +12,27 @@ AGENCY_MAP = {
     "sampah_menumpuk":  {"nama": "DLH / Dinas Kebersihan",          "kontak": "dlh@pemda.go.id"},
     "tidak_tahu":       {"nama": "Pusat Layanan Publik",            "kontak": "contact-center@pemda.go.id"},
 }
-CATEGORIES = list(AGENCY_MAP.keys())
+CATEGORIES = set(AGENCY_MAP.keys())
 
-# ===== Backend =====
-SPACE_URL    = st.secrets.get("HF_SPACE_URL", "").strip()  # contoh: https://username-space.hf.space
-USE_OLLAMA   = (st.secrets.get("USE_OLLAMA", "false").lower() == "true")
-OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
-if "localhost" in OLLAMA_URL or "127.0.0.1" in OLLAMA_URL:
-    USE_OLLAMA = False  # Streamlit Cloud tidak bisa akses localhost
-
+SPACE_URL = st.secrets.get("HF_SPACE_URL", "").strip()  # ex: https://username-space.hf.space
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
 
 SYSTEM = (
     "Kamu adalah asisten pelapor kerusakan publik di Indonesia.\n"
-    "Dari teks laporan singkat, kembalikan JSON dengan kunci persis:\n"
-    '- "category": salah satu ["jalan_berlubang","lampu_jalan_mati","rambu_rusak","sampah_menumpuk","tidak_tahu"]\n'
-    '- "street": string atau null\n'
-    '- "city": string atau null\n'
-    '- "province": string atau null\n'
-    '- "confidence": angka 0.0..1.0\n'
-    '- "rationale": 1-2 kalimat ringkas\n'
-    'Jika ragu kategori, gunakan "tidak_tahu". HANYA output JSON murni.'
+    "Dari teks laporan singkat, kembalikan HANYA JSON murni dengan kunci persis:\n"
+    '{\n'
+    '  "category": "jalan_berlubang" | "lampu_jalan_mati" | "rambu_rusak" | "sampah_menumpuk" | "tidak_tahu",\n'
+    '  "street": string|null,\n'
+    '  "city": string|null,\n'
+    '  "province": string|null,\n'
+    '  "confidence": float (0.0..1.0),\n'
+    '  "rationale": string (1-2 kalimat ringkas)\n'
+    '}\n'
+    "Jika ragu kategori, gunakan \"tidak_tahu\". Jangan keluarkan teks di luar JSON."
 )
 
-# ===== Util =====
 def user_prompt(text: str) -> str:
-    return f"Teks: {text}\n\nBalas dalam JSON (tanpa markdown):"
+    return f"Teks: {text}\n\nBalas HANYA JSON (tanpa markdown):"
 
 def ticket_id() -> str:
     return "TCK-" + time.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
@@ -61,18 +54,6 @@ def normalize_yesno(s: str) -> str:
     if s in {"n","no","tidak","jangan","batal","cancel","nggak","ga","gak"}:  return "no"
     return ""
 
-def normalize_llm_output(raw: dict) -> dict:
-    cat = raw.get("category", raw.get("kategori"))
-    stt = raw.get("street",   raw.get("jalan"))
-    cty = raw.get("city",     raw.get("kota"))
-    prv = raw.get("province", raw.get("provinsi"))
-    conf = raw.get("confidence", 0.5)
-    try: conf = float(conf)
-    except Exception: conf = 0.5
-    if cat not in CATEGORIES: cat = "tidak_tahu"
-    return {"category":cat, "street":stt or None, "city":cty or None, "province":prv or None,
-            "confidence":conf, "rationale": raw.get("rationale","")}
-
 def _extract_json_block(text: str) -> str | None:
     s = (text or "").strip().strip("`").strip()
     if s.count("{") and s.count("}"):
@@ -80,7 +61,6 @@ def _extract_json_block(text: str) -> str | None:
     m = re.search(r"\{[\s\S]*\}", s)
     return m.group(0) if m else None
 
-# ===== HF Space (prioritas utama) =====
 def call_hf_space(prompt: str) -> str | None:
     if not SPACE_URL: return None
     body = {
@@ -88,11 +68,9 @@ def call_hf_space(prompt: str) -> str | None:
         "parameters": {"max_new_tokens": 320, "temperature": 0.15}
     }
     try:
-        # 1) Endpoint TGI umum
         url = SPACE_URL.rstrip("/") + "/generate"
         r = requests.post(url, json=body, timeout=90)
         if r.status_code == 404:
-            # 2) OpenAI-like
             url2 = SPACE_URL.rstrip("/") + "/v1/chat/completions"
             alt = {
                 "model": "space-model",
@@ -103,7 +81,6 @@ def call_hf_space(prompt: str) -> str | None:
             if r2.ok:
                 data = r2.json()
                 return data["choices"][0]["message"]["content"].strip()
-            # 3) Gradio root
             r3 = requests.post(SPACE_URL, json={"data":[body["inputs"]]}, timeout=90)
             if r3.ok:
                 data = r3.json()
@@ -111,7 +88,6 @@ def call_hf_space(prompt: str) -> str | None:
                     out = data.get("data", [""])[0]
                     return str(out).strip()
             return None
-
         r.raise_for_status()
         data = r.json()
         if isinstance(data, dict):
@@ -125,92 +101,31 @@ def call_hf_space(prompt: str) -> str | None:
         if DEBUG: st.sidebar.write({"hf_space_error": str(e)})
         return None
 
-# ===== Ollama (opsional) =====
-def call_ollama(model: str, prompt: str) -> str | None:
+def infer_json(text: str) -> dict | None:
+    raw = call_hf_space(user_prompt(text))
+    if not raw: return None
+    jb = _extract_json_block(raw) or raw
     try:
-        r = requests.post(f"{OLLAMA_URL}/api/generate", json={
-            "model": model,
-            "prompt": f"[SYSTEM]\n{SYSTEM}\n\n[USER]\n{prompt}\n\n[ASSISTANT]\n",
-            "stream": False,
-            "options": {"temperature": 0.2, "num_ctx": 4096}
-        }, timeout=60)
-        r.raise_for_status()
-        return r.json().get("response","").strip()
-    except Exception as e:
-        if DEBUG: st.sidebar.write({"ollama_error": str(e)})
+        data = json.loads(jb)
+    except Exception:
+        if DEBUG: st.sidebar.write({"space_json_error":"parse fail","raw": raw[:400]})
         return None
+    # normalisasi + validasi minimal
+    cat = data.get("category")
+    if cat not in CATEGORIES:
+        data["category"] = "tidak_tahu"
+    try:
+        data["confidence"] = float(data.get("confidence", 0.5))
+    except Exception:
+        data["confidence"] = 0.5
+    for k in ("street","city","province","rationale"):
+        if k in data and isinstance(data[k], str) and not data[k].strip():
+            data[k] = None if k != "rationale" else ""
+    return data
 
-# ===== Fallback (rule-based + regex tanpa DB kota/provinsi) =====
-def detect_category_rule(text: str) -> tuple[str,float]:
-    t = text.lower()
-    score = {"jalan_berlubang":0, "lampu_jalan_mati":0, "rambu_rusak":0, "sampah_menumpuk":0}
-    for kw in ["jalan berlubang","aspal bolong","lubang di jalan","aspal terkelupas","bolong","ambles","retak"]:
-        if kw in t: score["jalan_berlubang"] += 1
-    for kw in ["lampu jalan mati","pju mati","penerangan jalan padam","lampu tidak menyala","gelap","redup"]:
-        if kw in t: score["lampu_jalan_mati"] += 1
-    for kw in ["rambu rusak","rambu miring","rambu patah","rambu hilang","marka pudar","lampu peringatan mati","rambu tertutup"]:
-        if kw in t: score["rambu_rusak"] += 1
-    for kw in ["sampah menumpuk","tumpukan sampah","sampah berserakan","tps liar","bau menyengat","kontainer","selokan mampet"]:
-        if kw in t: score["sampah_menumpuk"] += 1
-    if sum(score.values()) == 0: return "tidak_tahu", 0.45
-    cat = max(score, key=score.get)
-    conf = 0.55 + 0.1*min(3, score[cat])
-    return cat, min(conf, 0.9)
-
-def extract_location_rule(text: str) -> dict:
-    s = " ".join(text.strip().split())
-    out = {"street": None, "city": None, "province": None}
-    # street
-    m = re.search(r"\b(jalan|jl\.?|jln\.?|gg|gang)\s+([A-Za-z0-9 .\-]{2,60})", s, flags=re.I)
-    if m:
-        raw = m.group(2).strip(" ,.;:!?)(")
-        out["street"] = (m.group(1).capitalize() + " " + raw.title()).strip()
-    # city
-    m2 = re.search(r"\b(kota|kabupaten)\s+([A-Za-z .\-]{2,40})", s, flags=re.I)
-    if m2:
-        out["city"] = f"{m2.group(1).capitalize()} {m2.group(2).strip(' ,.;:!?').title()}"
-    # province
-    m3 = re.search(r"\bprovinsi\s+([A-Za-z .\-]{2,40})", s, flags=re.I)
-    if m3:
-        out["province"] = m3.group(1).title().strip(" ,.;:!?")
-    return out
-
-def fallback_analyze(text: str) -> dict:
-    cat, conf = detect_category_rule(text)
-    loc = extract_location_rule(text)
-    return {"category":cat, "street":loc["street"], "city":loc["city"], "province":loc["province"],
-            "confidence":conf, "rationale":"Fallback rule-based + regex."}
-
-# ===== Orkestrasi =====
-def infer_json(text: str) -> dict:
-    prompt = user_prompt(text)
-
-    # 1) HF Space (prioritas)
-    raw = call_hf_space(prompt)
-    if raw:
-        jb = _extract_json_block(raw) or raw
-        try:
-            return normalize_llm_output(json.loads(jb))
-        except Exception:
-            if DEBUG: st.sidebar.write({"space_json_error":"parse fail","raw": raw[:400]})
-
-    # 2) Ollama (opsional)
-    if USE_OLLAMA:
-        raw = call_ollama(OLLAMA_MODEL, prompt)
-        if raw:
-            jb = _extract_json_block(raw) or raw
-            try:
-                return normalize_llm_output(json.loads(jb))
-            except Exception:
-                if DEBUG: st.sidebar.write({"ollama_json_error":"parse fail","raw": raw[:400]})
-
-    # 3) Fallback
-    if DEBUG: st.sidebar.write({"fallback":"used"})
-    return fallback_analyze(text)
-
-# ===== UI State =====
+# ===== State =====
 if "messages" not in st.session_state: st.session_state.messages = []
-if "pending"  not in st.session_state: st.session_state.pending  = None
+if "pending"  not in st.session_state: st.session_state.pending  = None  # dict hasil LLM + teks asli
 
 for role, content in st.session_state.messages:
     with st.chat_message(role): st.write(content)
@@ -241,7 +156,32 @@ if user_text:
         else:
             merged = (st.session_state.pending.get("_raw_text","") + ". " + user_text).strip()
             data = infer_json(merged)
-            st.session_state.pending = {"_raw_text": merged, **data}
+            if not data:
+                msg = "Maaf, saya belum bisa memahami. Tolong lengkapi kategori/jalan/kota/provinsi."
+                st.session_state.messages.append(("assistant", msg))
+                with st.chat_message("assistant"): st.write(msg)
+            else:
+                st.session_state.pending = {"_raw_text": merged, **data}
+                tujuan = agency_from(data["category"])
+                reply = (
+                    f"Kategori: **{data['category']}** (conf {data['confidence']:.2f})\n"
+                    f"Lokasi: {loc_line(data)}\n"
+                    f"Instansi: {tujuan['nama']} ({tujuan['kontak']})\n\n"
+                    f"Kirim sekarang? (y/n)"
+                )
+                st.session_state.messages.append(("assistant", reply))
+                with st.chat_message("assistant"): st.write(reply)
+    else:
+        data = infer_json(user_text)
+        if not data:
+            msg = (
+                "Model belum merespons/JSON tidak valid. Pastikan **HF_SPACE_URL** benar dan Space sedang *Running*.\n"
+                "Atau tuliskan ulang dengan menyertakan kategori/jalan/kota/provinsi."
+            )
+            st.session_state.messages.append(("assistant", msg))
+            with st.chat_message("assistant"): st.write(msg)
+        else:
+            st.session_state.pending = {"_raw_text": user_text, **data}
             tujuan = agency_from(data["category"])
             reply = (
                 f"Kategori: **{data['category']}** (conf {data['confidence']:.2f})\n"
@@ -251,30 +191,15 @@ if user_text:
             )
             st.session_state.messages.append(("assistant", reply))
             with st.chat_message("assistant"): st.write(reply)
-    else:
-        data = infer_json(user_text)
-        st.session_state.pending = {"_raw_text": user_text, **data}
-        tujuan = agency_from(data["category"])
-        reply = (
-            f"Kategori: **{data['category']}** (conf {data['confidence']:.2f})\n"
-            f"Lokasi: {loc_line(data)}\n"
-            f"Instansi: {tujuan['nama']} ({tujuan['kontak']})\n\n"
-            f"Kirim sekarang? (y/n)"
-        )
-        st.session_state.messages.append(("assistant", reply))
-        with st.chat_message("assistant"): st.write(reply)
 
 # ===== Debug =====
 if DEBUG:
     st.sidebar.markdown("### Diagnostics")
     st.sidebar.write({
         "SPACE_URL": SPACE_URL,
-        "USE_OLLAMA": USE_OLLAMA,
-        "OLLAMA_URL": OLLAMA_URL,
-        "OLLAMA_MODEL": OLLAMA_MODEL,
         "pending": st.session_state.pending
     })
     if st.sidebar.button("Self-test"):
-        sample = "Ada jalan berlubang di Jl Melati, Kota Bandung, Provinsi Jawa Barat"
+        sample = "Ada jalan berlubang di Jalan Melati, Kota Bandung, Provinsi Jawa Barat"
         out = infer_json(sample)
         st.sidebar.write({"self_test": out})
