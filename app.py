@@ -19,7 +19,7 @@ OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b-instruct")
 USE_OLLAMA   = (st.secrets.get("USE_OLLAMA", "false").lower() == "true")
 
-HF_TOKEN     = st.secrets.get("HF_API_TOKEN", None)
+HF_TOKEN     = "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"
 HF_MODEL_ID  = st.secrets.get("HF_MODEL_ID", "SeaLLMs/SeaLLM-7B-v2.5")  # pastikan sudah "Request Access" di HF
 
 # Jika app di Cloud dan OLLAMA_URL localhost → matikan Ollama
