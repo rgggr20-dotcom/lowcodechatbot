@@ -17,7 +17,7 @@ CATEGORIES = list(AGENCY_MAP.keys())
 OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = "qwen2.5:3b-instruct" 
 HF_TOKEN     = st.secrets.get("HF_API_TOKEN", None)
-HF_MODEL_ID  = st.secrets.get("HF_MODEL_ID", "mistralai/Mistral-7B-Instruct-v0.3")
+HF_MODEL_ID  = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
 
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
 
