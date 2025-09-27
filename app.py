@@ -19,6 +19,8 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1:8b-instruct")
 HF_TOKEN     = st.secrets.get("HF_API_TOKEN", None)
 HF_MODEL_ID  = st.secrets.get("HF_MODEL_ID", "mistralai/Mistral-7B-Instruct-v0.2")
 
+DEBUG = st.sidebar.toggle("Debug mode", value=False)
+
 SYSTEM = """Kamu adalah asisten pelapor kerusakan publik di Indonesia
 Tugas kamu: dari teks laporan singkat, tentukan ini:
 -kategori: salah satu dari ["jalan_berlubang","lampu_jalan_mati","rambu_rusak","sampah_menumpuk","tidak_tahu"]
@@ -226,3 +228,13 @@ if user_text:
         )
       st.session_state.messages.append(("assistant", reply))
       with st.chat_message("assistant"): st.write(reply)
+          
+if DEBUG:
+    st.sidebar.markdown("### Diagnostics")
+    st.sidebar.write({
+        "OLLAMA_URL": OLLAMA_URL,
+        "OLLAMA_MODEL": OLLAMA_MODEL,
+        "HF_MODEL_ID": HF_MODEL_ID,
+        "HF_TOKEN?": bool(HF_TOKEN),
+        "pending": st.session_state.pending
+    })
