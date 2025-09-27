@@ -1,12 +1,11 @@
 import os, json, time, uuid, re
 import requests
 import streamlit as st
-from rapidfuzz import process, fuzz
 
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Lapor Kerusakan (HF Space + Fuzzy)")
+st.title("🛠️ Chatbot Lapor Kerusakan (HF Space + Regex)")
 
-# ===== Konfigurasi instansi =====
+# ===== Instansi tujuan =====
 AGENCY_MAP = {
     "jalan_berlubang":  {"nama": "Dinas Bina Marga / PU",          "kontak": "bina-marga@pemda.go.id"},
     "lampu_jalan_mati": {"nama": "Dinas Perhubungan (PJU)",         "kontak": "dishub@pemda.go.id"},
@@ -16,28 +15,29 @@ AGENCY_MAP = {
 }
 CATEGORIES = list(AGENCY_MAP.keys())
 
-# ===== Backend settings =====
-SPACE_URL   = st.secrets.get("HF_SPACE_URL", "").strip()  # ex: https://username-space.hf.space
-USE_OLLAMA  = (st.secrets.get("USE_OLLAMA", "false").lower() == "true")
-OLLAMA_URL  = os.getenv("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL= os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
+# ===== Backend =====
+SPACE_URL    = st.secrets.get("HF_SPACE_URL", "").strip()  # contoh: https://username-space.hf.space
+USE_OLLAMA   = (st.secrets.get("USE_OLLAMA", "false").lower() == "true")
+OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
 if "localhost" in OLLAMA_URL or "127.0.0.1" in OLLAMA_URL:
-    USE_OLLAMA = False  # Cloud tak bisa call localhost
+    USE_OLLAMA = False  # Streamlit Cloud tidak bisa akses localhost
 
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
 
 SYSTEM = (
     "Kamu adalah asisten pelapor kerusakan publik di Indonesia.\n"
-    "Tugas: dari teks laporan singkat, tentukan:\n"
-    '- category: salah satu dari ["jalan_berlubang","lampu_jalan_mati","rambu_rusak","sampah_menumpuk","tidak_tahu"]\n'
-    "- street: string atau null\n"
-    "- city: string atau null\n"
-    "- province: string atau null\n"
-    "- confidence: angka 0.0..1.0\n"
-    "- rationale: 1-2 kalimat ringkas\n"
-    "Kembalikan HANYA JSON murni dengan kunci persis di atas. Jika ragu category, gunakan \"tidak_tahu\"."
+    "Dari teks laporan singkat, kembalikan JSON dengan kunci persis:\n"
+    '- "category": salah satu ["jalan_berlubang","lampu_jalan_mati","rambu_rusak","sampah_menumpuk","tidak_tahu"]\n'
+    '- "street": string atau null\n'
+    '- "city": string atau null\n'
+    '- "province": string atau null\n'
+    '- "confidence": angka 0.0..1.0\n'
+    '- "rationale": 1-2 kalimat ringkas\n'
+    'Jika ragu kategori, gunakan "tidak_tahu". HANYA output JSON murni.'
 )
 
+# ===== Util =====
 def user_prompt(text: str) -> str:
     return f"Teks: {text}\n\nBalas dalam JSON (tanpa markdown):"
 
@@ -73,7 +73,6 @@ def normalize_llm_output(raw: dict) -> dict:
     return {"category":cat, "street":stt or None, "city":cty or None, "province":prv or None,
             "confidence":conf, "rationale": raw.get("rationale","")}
 
-# ===== Util parsing JSON dari teks =====
 def _extract_json_block(text: str) -> str | None:
     s = (text or "").strip().strip("`").strip()
     if s.count("{") and s.count("}"):
@@ -81,7 +80,7 @@ def _extract_json_block(text: str) -> str | None:
     m = re.search(r"\{[\s\S]*\}", s)
     return m.group(0) if m else None
 
-# ====== HF SPACE CLIENT (prioritas #1) ======
+# ===== HF Space (prioritas utama) =====
 def call_hf_space(prompt: str) -> str | None:
     if not SPACE_URL: return None
     body = {
@@ -89,11 +88,11 @@ def call_hf_space(prompt: str) -> str | None:
         "parameters": {"max_new_tokens": 320, "temperature": 0.15}
     }
     try:
-        # 1) TGI /generate (umum di Space TGI)
+        # 1) Endpoint TGI umum
         url = SPACE_URL.rstrip("/") + "/generate"
         r = requests.post(url, json=body, timeout=90)
         if r.status_code == 404:
-            # 2) OpenAI-like chat route (beberapa Space pakai ini)
+            # 2) OpenAI-like
             url2 = SPACE_URL.rstrip("/") + "/v1/chat/completions"
             alt = {
                 "model": "space-model",
@@ -104,32 +103,29 @@ def call_hf_space(prompt: str) -> str | None:
             if r2.ok:
                 data = r2.json()
                 return data["choices"][0]["message"]["content"].strip()
-            # 3) Gradio simple: kirim ke root
+            # 3) Gradio root
             r3 = requests.post(SPACE_URL, json={"data":[body["inputs"]]}, timeout=90)
             if r3.ok:
                 data = r3.json()
                 if isinstance(data, dict):
-                    # gradio format: {"data": ["..."]}
                     out = data.get("data", [""])[0]
                     return str(out).strip()
             return None
 
         r.raise_for_status()
         data = r.json()
-        # TGI variasi output
         if isinstance(data, dict):
             out = data.get("generated_text") or data.get("text")
             if out: return out.strip()
         if isinstance(data, list) and data and isinstance(data[0], dict):
             out = data[0].get("generated_text") or data[0].get("text")
             if out: return out.strip()
-        # fallback ke raw
         return r.text.strip()
     except Exception as e:
         if DEBUG: st.sidebar.write({"hf_space_error": str(e)})
         return None
 
-# ====== OLLAMA (opsional) ======
+# ===== Ollama (opsional) =====
 def call_ollama(model: str, prompt: str) -> str | None:
     try:
         r = requests.post(f"{OLLAMA_URL}/api/generate", json={
@@ -144,6 +140,7 @@ def call_ollama(model: str, prompt: str) -> str | None:
         if DEBUG: st.sidebar.write({"ollama_error": str(e)})
         return None
 
+# ===== Fallback (rule-based + regex tanpa DB kota/provinsi) =====
 def detect_category_rule(text: str) -> tuple[str,float]:
     t = text.lower()
     score = {"jalan_berlubang":0, "lampu_jalan_mati":0, "rambu_rusak":0, "sampah_menumpuk":0}
@@ -161,59 +158,57 @@ def detect_category_rule(text: str) -> tuple[str,float]:
     return cat, min(conf, 0.9)
 
 def extract_location_rule(text: str) -> dict:
-    """Ekstrak lokasi dari teks tanpa database provinsi/kota"""
     s = " ".join(text.strip().split())
     out = {"street": None, "city": None, "province": None}
-
+    # street
     m = re.search(r"\b(jalan|jl\.?|jln\.?|gg|gang)\s+([A-Za-z0-9 .\-]{2,60})", s, flags=re.I)
     if m:
         raw = m.group(2).strip(" ,.;:!?)(")
         out["street"] = (m.group(1).capitalize() + " " + raw.title()).strip()
-
-    # Deteksi kota/kabupaten
+    # city
     m2 = re.search(r"\b(kota|kabupaten)\s+([A-Za-z .\-]{2,40})", s, flags=re.I)
     if m2:
         out["city"] = f"{m2.group(1).capitalize()} {m2.group(2).strip(' ,.;:!?').title()}"
-
-    # Deteksi provinsi
+    # province
     m3 = re.search(r"\bprovinsi\s+([A-Za-z .\-]{2,40})", s, flags=re.I)
     if m3:
         out["province"] = m3.group(1).title().strip(" ,.;:!?")
-
     return out
 
 def fallback_analyze(text: str) -> dict:
     cat, conf = detect_category_rule(text)
     loc = extract_location_rule(text)
     return {"category":cat, "street":loc["street"], "city":loc["city"], "province":loc["province"],
-            "confidence":conf, "rationale":"Fallback rule-based + fuzzy."}
+            "confidence":conf, "rationale":"Fallback rule-based + regex."}
 
-# ===== Orkestrasi inferensi =====
+# ===== Orkestrasi =====
 def infer_json(text: str) -> dict:
     prompt = user_prompt(text)
 
-    # 0) HF Space (prioritas)
+    # 1) HF Space (prioritas)
     raw = call_hf_space(prompt)
     if raw:
         jb = _extract_json_block(raw) or raw
-        try: return normalize_llm_output(json.loads(jb))
-        except:
+        try:
+            return normalize_llm_output(json.loads(jb))
+        except Exception:
             if DEBUG: st.sidebar.write({"space_json_error":"parse fail","raw": raw[:400]})
 
-    # 1) Ollama (opsional)
+    # 2) Ollama (opsional)
     if USE_OLLAMA:
         raw = call_ollama(OLLAMA_MODEL, prompt)
         if raw:
             jb = _extract_json_block(raw) or raw
-            try: return normalize_llm_output(json.loads(jb))
-            except:
+            try:
+                return normalize_llm_output(json.loads(jb))
+            except Exception:
                 if DEBUG: st.sidebar.write({"ollama_json_error":"parse fail","raw": raw[:400]})
 
-    # 2) Fallback deterministic
+    # 3) Fallback
     if DEBUG: st.sidebar.write({"fallback":"used"})
     return fallback_analyze(text)
 
-# ===== State & UI =====
+# ===== UI State =====
 if "messages" not in st.session_state: st.session_state.messages = []
 if "pending"  not in st.session_state: st.session_state.pending  = None
 
@@ -280,6 +275,6 @@ if DEBUG:
         "pending": st.session_state.pending
     })
     if st.sidebar.button("Self-test"):
-        sample = "Ada jalan berlubang di Jl Melati, Kota Bandung, Jawa Barat"
+        sample = "Ada jalan berlubang di Jl Melati, Kota Bandung, Provinsi Jawa Barat"
         out = infer_json(sample)
         st.sidebar.write({"self_test": out})
