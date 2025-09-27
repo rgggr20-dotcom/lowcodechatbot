@@ -2,8 +2,8 @@ import os, json, time, uuid, re
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Lapor Kerusakan (HF Space + Regex)")
+st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🗿")
+st.title("🛠️ Chatbot Lapor Kerusakan")
 
 # ===== Instansi tujuan =====
 AGENCY_MAP = {
