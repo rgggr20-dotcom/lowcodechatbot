@@ -222,7 +222,7 @@ if user_text:
         f"Kategori: **{cat}** (conf {conf:.2f})\n"
         f"Lokasi: {loc_line(data)}\n"
             f"Instansi: {tujuan['nama']} ({tujuan['kontak']})\n\n"
-              f"Kirim sekarang? (y/n)"
-          )
-          st.session_state.messages.append(("assistant", reply))
-          with st.chat_message("assistant"): st.write(reply)
+            f"Kirim sekarang? (y/n)"
+        )
+      st.session_state.messages.append(("assistant", reply))
+      with st.chat_message("assistant"): st.write(reply)
