@@ -68,35 +68,50 @@ HF_CANDIDATES = [
 ]
 
 def call_hf_inference(_unused_model_id: str, prompt: str) -> str | None:
-    if not HF_TOKEN: return None
-    headers = {"Authorization": f"Bearer {HF_TOKEN}"}
+    token = st.secrets.get("HF_API_TOKEN")
+    model_candidates = [st.secrets.get("HF_MODEL_ID","").strip()]
+    if not token or not any(model_candidates): 
+        return None
+
+    headers = {"Authorization": f"Bearer {token}", "Content-Type":"application/json"}
     payload = {
         "inputs": f"[SYSTEM]\n{SYSTEM}\n\n[USER]\n{prompt}\n\n[ASSISTANT]\n",
         "parameters": {"max_new_tokens": 300, "temperature": 0.2}
     }
-    for mid_fn in HF_CANDIDATES:
-        mid = (mid_fn() or "").strip()
-        if not mid: continue
-        try:
-            r = requests.post(f"https://api-inference.huggingface.co/models/{mid}",
-                              headers=headers, json=payload, timeout=60)
-            if r.status_code == 404:
-                if DEBUG: st.sidebar.write({"hf_try": mid, "status": 404})
-                continue
-            r.raise_for_status()
-            data = r.json()
-            if isinstance(data, list) and data and "generated_text" in data[0]:
-                out = data[0]["generated_text"]
-                return out.split("[ASSISTANT]")[-1].strip()
-            if isinstance(data, dict) and isinstance(data.get("generated_text"), str):
-                return data["generated_text"].split("[ASSISTANT]")[-1].strip()
-            # fallback lain yang kadang muncul
-            if isinstance(data, dict) and "choices" in data and data["choices"]:
-                txt = data["choices"][0].get("text")
-                if txt: return txt.strip()
-        except Exception as e:
-            if DEBUG: st.sidebar.write({"hf_try": mid, "error": str(e)})
+
+    for mid in model_candidates:
+        if not mid: 
             continue
+        # retry 3x untuk 503 (cold start)
+        for attempt in range(3):
+            try:
+                url = f"https://api-inference.huggingface.co/models/{mid}?wait_for_model=true"
+                r = requests.post(url, headers=headers, json=payload, timeout=60)
+                if r.status_code == 404:
+                    if DEBUG: st.sidebar.write({"hf_try": mid, "status": 404})
+                    break  # pindah model lain (kalau ada)
+                if r.status_code == 503:
+                    # model lagi loading
+                    j = r.json()
+                    eta = float(j.get("estimated_time", 3.0))
+                    if DEBUG: st.sidebar.write({"hf_try": mid, "status": 503, "eta": eta})
+                    time.sleep(min(eta, 8.0))
+                    continue
+                r.raise_for_status()
+                data = r.json()
+                # beberapa format kemungkinan
+                if isinstance(data, list) and data and "generated_text" in data[0]:
+                    return data[0]["generated_text"].split("[ASSISTANT]")[-1].strip()
+                if isinstance(data, dict) and isinstance(data.get("generated_text"), str):
+                    return data["generated_text"].split("[ASSISTANT]")[-1].strip()
+                # fallback: pakai raw text
+                raw = r.text
+                jb = _extract_json_block(raw)
+                return jb or raw.strip()
+            except Exception as e:
+                if DEBUG: st.sidebar.write({"hf_try": mid, "error": str(e), "attempt": attempt+1})
+                time.sleep(1.0)
+        # next candidate (kalau kamu tambahkan)
     return None
 
 def normalize_llm_output(raw_json: dict) -> dict:
@@ -128,6 +143,16 @@ def normalize_llm_output(raw_json: dict) -> dict:
     }
     return out
 
+def _extract_json_block(text: str) -> str | None:
+    # buang code fence
+    s = text.strip().strip("`").strip()
+    # ambil blok {...} terluas
+    if s.count("{") and s.count("}"):
+        s = s[s.find("{"): s.rfind("}")+1]
+    # fallback: cari pola JSON minimal
+    m = re.search(r"\{[\s\S]*\}", s)
+    return m.group(0) if m else None
+
 def llm_json(text: str) -> dict | None:
     prompt = user_prompt(text)
     raw = None
@@ -137,18 +162,43 @@ def llm_json(text: str) -> dict | None:
         raw = call_hf_inference(HF_MODEL_ID, prompt)
     if raw is None:
         return None
-    raw = raw.strip().strip("`").strip()
+
+    # ambil blok JSON
+    jb = _extract_json_block(raw) or raw
     try:
-        if raw.count("{")>=1 and raw.count("}")>=1:
-            raw = raw[raw.find("{"): raw.rfind("}")+1]
-        data = json.loads(raw)
-        return normalize_llm_output(data)
-    except Exception as e:
-        if DEBUG: st.sidebar.write({"json_parse_error": str(e), "raw": raw[:500]})
+        data = json.loads(jb)
+    except Exception:
+        if DEBUG: st.sidebar.write({"json_parse_error": "json.loads fail", "raw": raw[:500]})
         return None
 
-def ticket_id():
-    return "TCK-" + time.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
+    # normalisasi kunci → Inggris
+    def norm(d):
+        cat = d.get("category", d.get("kategori"))
+        stt = d.get("street",   d.get("jalan"))
+        cty = d.get("city",     d.get("kota"))
+        prv = d.get("province", d.get("provinsi"))
+        conf = d.get("confidence", 0.5)
+        try:
+            conf = float(conf)
+        except Exception:
+            conf = 0.5
+        return {
+            "category": cat if cat in CATEGORIES else "tidak_tahu",
+            "street": stt or None,
+            "city": cty or None,
+            "province": prv or None,
+            "confidence": conf,
+            "rationale": d.get("rationale","")
+        }
+
+    # dukung array-of-objects (kalau model balas daftar)
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        data = data[0]
+    if not isinstance(data, dict):
+        if DEBUG: st.sidebar.write({"json_type_error": str(type(data)), "raw": raw[:300]})
+        return None
+
+    return norm(data)().hex[:6].upper()
 
 def agency_from(cat: str):
     return AGENCY_MAP.get(cat, AGENCY_MAP["tidak_tahu"])
