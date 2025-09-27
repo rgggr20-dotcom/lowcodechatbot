@@ -1,5 +1,5 @@
 import os, json, time, uuid
-import request
+import requests
 import streamlit as st
 
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🗿")
