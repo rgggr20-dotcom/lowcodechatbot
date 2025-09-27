@@ -14,9 +14,9 @@ AGENCY_MAP = {
 }
 CATEGORIES = list(AGENCY_MAP.keys())
 
-OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = "qwen2.5:3b-instruct" 
-USE_OLLAMA = "false"
+OLLAMA_URL = "http://IP-SERVER:11434"
+OLLAMA_MODEL = "qwen2.5:3b-instruct"   # atau model lain yang sukses kamu pull
+USE_OLLAMA = "true"
 HF_TOKEN     = st.secrets.get("HF_API_TOKEN", None)
 HF_MODEL_ID  = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
 
