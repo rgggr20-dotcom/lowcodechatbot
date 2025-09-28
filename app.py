@@ -2,14 +2,17 @@ import os, json, time, uuid, re, requests
 import streamlit as st
 
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Laporan Publik (HF Inference API)")
+st.title("🛠️ Chatbot Laporan Publik (OpenRouter API)")
 
-HF_TOKEN   = st.secrets.get("HF_API_TOKEN", "").strip()
-MODEL_ID   = "microsoft/Phi-3-mini-4k-instruct"  # FIXED model
-API_URL    = f"https://api-inference.huggingface.co/models/{MODEL_ID}"
+# ====== Secrets ======
+OPENROUTER_API_KEY = st.secrets.get("OPENROUTER_API_KEY", "").strip()
+# Kamu bisa ganti default model di sini (rekomendasi: pilih yang tersedia/gratis di OpenRouter)
+DEFAULT_MODEL = "meta-llama/llama-3.1-8b-instruct:free"
+MODEL_ID = st.sidebar.text_input("Model (OpenRouter)", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
 
+# ====== Pemetaan instansi ======
 AGENCY_MAP = {
     "jalan_berlubang":  {"nama": "Dinas Bina Marga / PU",          "kontak": "bina-marga@pemda.go.id"},
     "lampu_jalan_mati": {"nama": "Dinas Perhubungan (PJU)",         "kontak": "dishub@pemda.go.id"},
@@ -33,6 +36,7 @@ SYSTEM = (
     "Jika ragu kategori, gunakan \"tidak_tahu\". Jangan keluarkan teks di luar JSON."
 )
 
+# ====== Util ======
 def ticket_id() -> str:
     return "TCK-" + time.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
 
@@ -49,7 +53,7 @@ def loc_line(d: dict | None) -> str:
 
 def normalize_yesno(s: str) -> str:
     s = (s or "").strip().lower()
-    if s in {"y","ya","yes","ok","oke","kirim","send","iya","yup","lanjut"}: return "yes"
+    if s in {"y","ya","yes","ok","oke","kirim","send","iya","lanjut","yup"}: return "yes"
     if s in {"n","no","tidak","jangan","batal","cancel","nggak","ga","gak"}:  return "no"
     return ""
 
@@ -58,14 +62,12 @@ def user_prompt(text: str) -> str:
 
 def _extract_json_block(text: str) -> str | None:
     s = (text or "").strip().strip("`").strip()
-    # ambil blok { ... } paling besar
     if "{" in s and "}" in s:
         s = s[s.find("{"): s.rfind("}")+1]
     m = re.search(r"\{[\s\S]*\}", s)
     return m.group(0) if m else None
 
 def _normalize_llm_json(data: dict) -> dict:
-    # toleransi nama kunci
     cat = data.get("category", data.get("kategori"))
     stt = data.get("street",   data.get("jalan"))
     cty = data.get("city",     data.get("kota"))
@@ -74,7 +76,6 @@ def _normalize_llm_json(data: dict) -> dict:
     try: conf = float(conf)
     except: conf = 0.5
     if cat not in CAT_SET: cat = "tidak_tahu"
-    # kosongkan string -> None (kecuali rationale)
     for k in ("street","city","province","rationale"):
         if isinstance(data.get(k), str) and not data[k].strip():
             data[k] = None if k != "rationale" else ""
@@ -83,49 +84,41 @@ def _normalize_llm_json(data: dict) -> dict:
         "confidence": conf, "rationale": data.get("rationale","")
     }
 
-def hf_generate(text: str) -> tuple[int, str|None]:
-    if not HF_TOKEN:
+# ====== OpenRouter API ======
+def call_openrouter(model: str, prompt: str) -> tuple[int, str|None]:
+    if not OPENROUTER_API_KEY:
         return (401, None)
     headers = {
-        "Authorization": f"Bearer {HF_TOKEN}",
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
-        "Accept": "application/json",
     }
-    payload = {
-        "inputs": f"[SYSTEM]\n{SYSTEM}\n\n[USER]\n{user_prompt(text)}\n\n[ASSISTANT]\n",
-        "parameters": {"max_new_tokens": 320, "temperature": 0.15, "return_full_text": False},
-        "options": {"wait_for_model": True}
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user",   "content": prompt},
+        ],
+        "temperature": 0.15,
+        "max_tokens": 320
     }
     try:
-        r = requests.post(API_URL, headers=headers, json=payload, timeout=120)
+        r = requests.post("https://openrouter.ai/api/v1/chat/completions",
+                          headers=headers, json=body, timeout=90)
         status = r.status_code
         if status != 200:
             return (status, None)
         data = r.json()
-        # format umum: list dengan generated_text
-        if isinstance(data, list) and data and "generated_text" in data[0]:
-            return (status, data[0]["generated_text"])
-        if isinstance(data, dict) and "generated_text" in data:
-            return (status, data["generated_text"])
-        # fallback: jika provider balas string
-        if isinstance(data, str):
-            return (status, data)
-        return (status, None)
+        txt = data["choices"][0]["message"]["content"]
+        return (status, txt)
     except Exception as e:
-        if DEBUG: st.sidebar.write({"hf_exc": str(e)})
+        if DEBUG: st.sidebar.write({"openrouter_exc": str(e)})
         return (599, None)
 
 def infer_json(text: str) -> dict | None:
-    code, raw = hf_generate(text)
-    if DEBUG: st.sidebar.write({"infer_status": code})
+    code, raw = call_openrouter(MODEL_ID, user_prompt(text))
+    if DEBUG: st.sidebar.write({"openrouter_status": code})
     if code == 401:
-        st.error("HF_API_TOKEN tidak ditemukan atau tidak valid (scope Read).")
-        return None
-    if code == 404:
-        st.error(f"Model {MODEL_ID} tidak tersedia di Inference API (404). Ganti model.")
-        return None
-    if code == 503:
-        st.warning("Model sedang warming-up (503). Coba kirim lagi sebentar.")
+        st.error("OPENROUTER_API_KEY tidak ada/tidak valid.")
         return None
     if code != 200 or not raw:
         return None
@@ -137,13 +130,14 @@ def infer_json(text: str) -> dict | None:
         return None
     return _normalize_llm_json(data)
 
+# ====== State & UI ======
 if "messages" not in st.session_state: st.session_state.messages = []
 if "pending"  not in st.session_state: st.session_state.pending  = None
 
 for role, content in st.session_state.messages:
     with st.chat_message(role): st.write(content)
 
-user_text = st.chat_input("Tulis laporan Anda (mis. 'jalan berlubang di Jalan Melati, Kota Bandung').")
+user_text = st.chat_input("Tulis laporan Anda…")
 if user_text:
     st.session_state.messages.append(("user", user_text))
     with st.chat_message("user"): st.write(user_text)
@@ -152,23 +146,21 @@ if user_text:
         ans = normalize_yesno(user_text)
         if ans == "yes":
             p = st.session_state.pending
-            t = ticket_id()
-            tujuan = agency_from(p["category"])
-            msg = (
+            tujuan = agency_from(p["category"]); t = ticket_id()
+            sent = (
                 f"📨 Terkirim!\n"
                 f"• Nomor tiket : {t}\n"
                 f"• Tujuan      : {tujuan['nama']} ({tujuan['kontak']})\n"
                 f"• Ringkasan   : {p['category']} (conf {p['confidence']:.2f}) | {loc_line(p)}"
             )
-            st.session_state.messages.append(("assistant", msg))
-            with st.chat_message("assistant"): st.write(msg)
+            st.session_state.messages.append(("assistant", sent))
+            with st.chat_message("assistant"): st.write(sent)
             st.session_state.pending = None
         elif ans == "no":
             st.session_state.pending = None
             st.session_state.messages.append(("assistant","❌ Dibatalkan. Silakan kirim ulang."))
             with st.chat_message("assistant"): st.write("❌ Dibatalkan. Silakan kirim ulang.")
         else:
-            # anggap ini klarifikasi → gabungkan konteks & infer ulang
             merged = (st.session_state.pending.get("_raw_text","") + ". " + user_text).strip()
             data = infer_json(merged)
             if not data:
@@ -190,10 +182,9 @@ if user_text:
         data = infer_json(user_text)
         if not data:
             msg = (
-                "⚠️ Gagal mengambil hasil dari Inference API.\n"
-                "- Pastikan HF_API_TOKEN (Read) ada di Secrets.\n"
-                "- Model tidak gated & tersedia: microsoft/Phi-3-mini-4k-instruct.\n"
-                "- Jika 503, coba kirim ulang (warm-up)."
+                "⚠️ Gagal mengambil hasil dari OpenRouter.\n"
+                "- Pastikan OPENROUTER_API_KEY ada di Secrets.\n"
+                "- Coba model lain di sidebar (mis. `google/gemma-2-9b-it`, `qwen/qwen-2.5-3b-instruct`)."
             )
             st.session_state.messages.append(("assistant", msg))
             with st.chat_message("assistant"): st.write(msg)
@@ -209,11 +200,12 @@ if user_text:
             st.session_state.messages.append(("assistant", reply))
             with st.chat_message("assistant"): st.write(reply)
 
+# ====== Diagnostics ======
 if DEBUG:
     st.sidebar.markdown("### Diagnostics")
     st.sidebar.write({
         "MODEL_ID": MODEL_ID,
-        "HF_TOKEN?": bool(HF_TOKEN),
+        "OPENROUTER_KEY?": bool(OPENROUTER_API_KEY),
         "pending": st.session_state.pending
     })
     if st.sidebar.button("Self-test"):
