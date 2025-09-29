@@ -243,6 +243,8 @@ if user_text:
         else:
             merged = (st.session_state.pending.get("_raw_text", "") + ". " + user_text).strip()
             data = infer_json(merged)
+            if data:
+                data = apply_unknown_threshold(data, UNKNOWN_THRESHOLD)
             if not data:
                 msg = "Model belum merespons atau input tidak valid. Lengkapi kategori/jalan/kota/provinsi."
                 st.session_state.messages.append(("assistant", msg))
@@ -262,6 +264,8 @@ if user_text:
                     st.write(reply)
     else:
         data = infer_json(user_text)
+        if data:
+            data = apply_unknown_threshold(data, UNKNOWN_THRESHOLD)
         if not data:
             msg = (
                 "Gagal mengambil hasil dari OpenRouter.\n"
