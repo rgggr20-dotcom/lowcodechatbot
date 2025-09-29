@@ -20,6 +20,7 @@ FALLBACK_MODELS = [
 
 MODEL_ID = st.sidebar.text_input("Model (OpenRouter)", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
+UNKNOWN_THRESHOLD = st.sidebar.slider("Ambang 'tidak_tahu'", 0.30, 0.90, 0.55, 0.01)
 
 # ====== Pemetaan instansi ======
 AGENCY_MAP = {
