@@ -110,6 +110,15 @@ def _normalize_llm_json(data: dict) -> dict:
         "confidence": conf,
         "rationale": rat
     }
+    
+def apply_unknown_threshold(data: dict, thr: float) -> dict:
+    # data: {"category","street","city","province","confidence","rationale"}
+    out = dict(data)
+    conf = float(out.get("confidence", 0.0) or 0.0)
+    cat  = out.get("category", "tidak_tahu")
+    if cat != "tidak_tahu" and conf < thr:
+        out["category"] = "tidak_tahu"
+    return out
 
 # ====== OpenRouter API (dengan fallback & logging) ======
 def _post_openrouter(model: str, prompt: str) -> tuple[int, str | None, str | None]:
