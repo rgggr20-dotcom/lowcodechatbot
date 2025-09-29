@@ -2,7 +2,7 @@ import os, json, time, uuid, re, requests
 import streamlit as st
 
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Laporan Publik (OpenRouter API)")
+st.title("🛠️ Chatbot Laporan Publik")
 
 # ====== Secrets & Config ======
 OPENROUTER_API_KEY = st.secrets.get("OPENROUTER_API_KEY", "").strip()
