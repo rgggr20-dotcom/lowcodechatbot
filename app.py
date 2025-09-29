@@ -7,10 +7,10 @@ st.title("🛠️ Chatbot Laporan Publik (OpenRouter API)")
 # ====== Secrets & Config ======
 OPENROUTER_API_KEY = st.secrets.get("OPENROUTER_API_KEY", "").strip()
 
-# Default model pakai slug stabil (tanpa :free)
+# Default model pakai slug stabil
 DEFAULT_MODEL = "meta-llama/llama-3.1-8b-instruct"
 
-# Kandidat fallback (urutkan sesuai preferensi kamu)
+# Kandidat fallback
 FALLBACK_MODELS = [
     "meta-llama/llama-3.1-8b-instruct",
     "qwen/qwen-2.5-7b-instruct",
@@ -147,11 +147,6 @@ def _post_openrouter(model: str, prompt: str) -> tuple[int, str | None, str | No
         return (599, None, str(e))
 
 def call_openrouter(model: str, prompt: str) -> tuple[int, str | None]:
-    """
-    Coba model yang diminta. Jika 404:
-      - jika slug mengandung ':free', coba ulang tanpa ':free'
-      - kemudian coba daftar FALLBACK_MODELS
-    """
     tried = []
 
     def _try(m: str):
@@ -168,16 +163,7 @@ def call_openrouter(model: str, prompt: str) -> tuple[int, str | None]:
     if code == 200 and txt:
         return code, txt
 
-    # 2) kalau 404 & mengandung ':free' → coba tanpa ':free'
-    if code == 404 and ":free" in model:
-        m2 = model.split(":")[0]
-        if m2 not in tried:
-            code, txt = _try(m2)
-            tried.append(m2)
-            if code == 200 and txt:
-                return code, txt
-
-    # 3) fallback list
+    # 2) fallback list
     for m in FALLBACK_MODELS:
         if m in tried:
             continue
@@ -248,7 +234,7 @@ if user_text:
             merged = (st.session_state.pending.get("_raw_text", "") + ". " + user_text).strip()
             data = infer_json(merged)
             if not data:
-                msg = "Model belum merespons atau JSON tidak valid. Lengkapi kategori/jalan/kota/provinsi."
+                msg = "Model belum merespons atau input tidak valid. Lengkapi kategori/jalan/kota/provinsi."
                 st.session_state.messages.append(("assistant", msg))
                 with st.chat_message("assistant"):
                     st.write(msg)
@@ -268,11 +254,7 @@ if user_text:
         data = infer_json(user_text)
         if not data:
             msg = (
-                "⚠️ Gagal mengambil hasil dari OpenRouter.\n"
-                "- Pastikan OPENROUTER_API_KEY ada di Secrets.\n"
-                "- Coba model lain di sidebar (mis. "
-                "`meta-llama/llama-3.1-8b-instruct`, `qwen/qwen-2.5-7b-instruct`, "
-                "`mistralai/mistral-small-2409`, `openai/gpt-4o-mini`)."
+                "Gagal mengambil hasil dari OpenRouter.\n"
             )
             st.session_state.messages.append(("assistant", msg))
             with st.chat_message("assistant"):
