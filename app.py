@@ -4,19 +4,10 @@ import streamlit as st
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
 st.title("🛠️ Chatbot Laporan Publik")
 
-# ====== Secrets & Config ======
 OPENROUTER_API_KEY = st.secrets.get("OPENROUTER_API_KEY", "").strip()
 
-# Default model pakai slug stabil
 DEFAULT_MODEL = "meta-llama/llama-3.1-8b-instruct"
 
-# Kandidat fallback
-FALLBACK_MODELS = [
-    "meta-llama/llama-3.1-8b-instruct",
-    "qwen/qwen-2.5-7b-instruct",
-    "mistralai/mistral-small-2409",
-    "openai/gpt-4o-mini",
-]
 
 MODEL_ID = st.sidebar.text_input("Model (OpenRouter)", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
@@ -46,7 +37,6 @@ SYSTEM = (
     'Jika ragu kategori, gunakan "tidak_tahu". Jangan keluarkan teks di luar JSON.'
 )
 
-# ====== Util ======
 def ticket_id() -> str:
     return "TCK-" + time.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
 
@@ -63,8 +53,8 @@ def loc_line(d: dict | None) -> str:
 
 def normalize_yesno(s: str) -> str:
     s = (s or "").strip().lower()
-    if s in {"y","ya","yes","ok","oke","kirim","send","iya","lanjut","yup"}: return "yes"
-    if s in {"n","no","tidak","jangan","batal","cancel","nggak","ga","gak"}:  return "no"
+    if s in {"y","ya","yes","ok","oke","kirim","send","iya","yup"}: return "yes"
+    if s in {"n","no","tidak","jangan","batal","cancel","nggak","gak"}:  return "no"
     return ""
 
 def user_prompt(text: str) -> str:
@@ -88,7 +78,7 @@ def _normalize_llm_json(data: dict) -> dict:
     except Exception:
         conf = 0.5
 
-    # bersihkan string kosong → None (kecuali rationale)
+    # bersihkan string kosong
     def clean_str(x):
         return None if (isinstance(x, str) and not x.strip()) else x
 
@@ -120,7 +110,7 @@ def apply_unknown_threshold(data: dict, thr: float) -> dict:
         out["category"] = "tidak_tahu"
     return out
 
-# ====== OpenRouter API (dengan fallback & logging) ======
+# ====== OpenRouter ======
 def _post_openrouter(model: str, prompt: str) -> tuple[int, str | None, str | None]:
     if not OPENROUTER_API_KEY:
         return (401, None, "Missing OPENROUTER_API_KEY")
@@ -128,8 +118,7 @@ def _post_openrouter(model: str, prompt: str) -> tuple[int, str | None, str | No
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
-        # direkomendasikan OpenRouter (optional, tapi baik untuk rate/routing)
-        "HTTP-Referer": "https://lapor-kerusakan.example",  # ganti sesuai domain/app kamu
+        "HTTP-Referer": "https://lapor-kerusakan.example",  # ganti sesuai domain/app
         "X-Title": "Lapor Kerusakan Publik",
     }
     body = {
@@ -173,16 +162,7 @@ def call_openrouter(model: str, prompt: str) -> tuple[int, str | None]:
     if code == 200 and txt:
         return code, txt
 
-    # 2) fallback list
-    for m in FALLBACK_MODELS:
-        if m in tried:
-            continue
-        code, txt = _try(m)
-        tried.append(m)
-        if code == 200 and txt:
-            return code, txt
-
-    # 4) semua gagal
+    # 2) jika gagal
     return code, None
 
 def infer_json(text: str) -> dict | None:
@@ -203,7 +183,6 @@ def infer_json(text: str) -> dict | None:
         return None
     return _normalize_llm_json(data)
 
-# ====== State & UI ======
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "pending" not in st.session_state:
@@ -286,7 +265,7 @@ if user_text:
             with st.chat_message("assistant"):
                 st.write(reply)
 
-# ====== Diagnostics ======
+#debug untuk cek masalah
 if DEBUG:
     st.sidebar.markdown("### Diagnostics")
     st.sidebar.write({
