@@ -15,25 +15,65 @@ UNKNOWN_THRESHOLD = st.sidebar.slider("Ambang 'tidak_tahu'", 0.30, 0.90, 0.55, 0
 
 # ====== Pemetaan instansi ======
 AGENCY_MAP = {
-    "jalan_berlubang":  {"nama": "Dinas Bina Marga / PU",          "kontak": "bina-marga@pemda.go.id"},
-    "lampu_jalan_mati": {"nama": "Dinas Perhubungan (PJU)",         "kontak": "dishub@pemda.go.id"},
-    "rambu_rusak":      {"nama": "Dinas Perhubungan (Lalu Lintas)", "kontak": "dishub@pemda.go.id"},
-    "sampah_menumpuk":  {"nama": "DLH / Dinas Kebersihan",          "kontak": "dlh@pemda.go.id"},
-    "tidak_tahu":       {"nama": "Pusat Layanan Publik",            "kontak": "contact-center@pemda.go.id"},
+    # Jalan & penerangan jalan
+    "jalan_berlubang":            {"nama": "Dinas Bina Marga / PU",              "kontak": "bina-marga@pemda.go.id"},
+    "lampu_jalan_mati":           {"nama": "Dinas Perhubungan (PJU)",             "kontak": "pju@pemda.go.id"},
+
+    # Lalu lintas & keselamatan jalan
+    "lampu_lalu_lintas_mati":     {"nama": "Dinas Perhubungan (Lalu Lintas)",     "kontak": "dishub.lalin@pemda.go.id"},
+    "rambu_rusak":                {"nama": "Dinas Perhubungan (Lalu Lintas)",     "kontak": "dishub.lalin@pemda.go.id"},
+    "marka_jalan_pudar":          {"nama": "Dinas Perhubungan (Lalu Lintas)",     "kontak": "dishub.lalin@pemda.go.id"},
+    "trotoar_rusak":              {"nama": "Dinas Bina Marga / PU",               "kontak": "bina-marga@pemda.go.id"},
+
+    # Drainase / air hujan
+    "selokan_mampet":             {"nama": "Dinas PU (Drainase)",                 "kontak": "drainase@pemda.go.id"},
+    "banjir_lokal":               {"nama": "Dinas PU (Drainase) / BPBD",          "kontak": "bpbd@pemda.go.id"},
+
+    # Lingkungan
+    "sampah_menumpuk":            {"nama": "DLH / Dinas Kebersihan",              "kontak": "dlh@pemda.go.id"},
+    "pembuangan_sampah_ilegal":   {"nama": "DLH / Dinas Kebersihan",              "kontak": "dlh@pemda.go.id"},
+
+    # Pertamanan / darurat ringan
+    "pohon_tumbang":              {"nama": "Dinas Pertamanan / BPBD",             "kontak": "pertamanan@pemda.go.id"},
+
+    # Utilitas (biasanya BUMD/BUMN – diteruskan via pusat layanan)
+    "kebocoran_pipa_air":         {"nama": "PDAM / Perumda Air Minum",            "kontak": "pdam@pemda.go.id"},
+    "kabel_listrik_berbahaya":    {"nama": "PLN / Pusat Layanan Darurat",         "kontak": "pln@pemda.go.id"},
+
+    # fallback
+    "tidak_tahu":                 {"nama": "Pusat Layanan Publik",                "kontak": "contact-center@pemda.go.id"},
 }
 CAT_SET = set(AGENCY_MAP.keys())
+
+# Susun daftar kategori untuk prompt SYSTEM agar konsisten
+_ALLOWED_CATS = " | ".join([
+    '"jalan_berlubang"',
+    '"lampu_jalan_mati"',
+    '"lampu_lalu_lintas_mati"',
+    '"rambu_rusak"',
+    '"marka_jalan_pudar"',
+    '"trotoar_rusak"',
+    '"selokan_mampet"',
+    '"banjir_lokal"',
+    '"pohon_tumbang"',
+    '"sampah_menumpuk"',
+    '"pembuangan_sampah_ilegal"',
+    '"kebocoran_pipa_air"',
+    '"kabel_listrik_berbahaya"',
+    '"tidak_tahu"',
+])
 
 SYSTEM = (
     "Kamu adalah asisten pelapor kerusakan publik di Indonesia.\n"
     "Dari teks laporan singkat, kembalikan HANYA JSON murni dengan kunci persis:\n"
-    '{\n'
-    '  "category": "jalan_berlubang" | "lampu_jalan_mati" | "rambu_rusak" | "sampah_menumpuk" | "tidak_tahu",\n'
+    "{\n"
+    f'  "category": {_ALLOWED_CATS},\n'
     '  "street": string|null,\n'
     '  "city": string|null,\n'
     '  "province": string|null,\n'
     '  "confidence": float (0.0..1.0),\n'
     '  "rationale": string (1-2 kalimat ringkas)\n'
-    '}\n'
+    "}\n"
     'Jika ragu kategori, gunakan "tidak_tahu". Jangan keluarkan teks di luar JSON.'
 )
 
