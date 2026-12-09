@@ -2,7 +2,7 @@ import os, json, time, uuid, re, requests
 import streamlit as st
 
 st.set_page_config(page_title="Lapor Kerusakan Publik", page_icon="🛠️")
-st.title("🛠️ Chatbot Laporan Publik")
+st.title("Chatbot Laporan Publik")
 
 OPENROUTER_API_KEY = st.secrets.get("OPENROUTER_API_KEY", "").strip()
 
@@ -13,7 +13,6 @@ MODEL_ID = st.sidebar.text_input("Model (OpenRouter)", DEFAULT_MODEL).strip() or
 DEBUG = st.sidebar.toggle("Debug mode", value=False)
 UNKNOWN_THRESHOLD = st.sidebar.slider("Ambang 'tidak_tahu'", 0.30, 0.90, 0.55, 0.01)
 
-# ====== Pemetaan instansi ======
 AGENCY_MAP = {
     # Jalan & penerangan jalan
     "jalan_berlubang":            {"nama": "Dinas Bina Marga / PU",              "kontak": "bina-marga@pemda.go.id"},
@@ -45,7 +44,6 @@ AGENCY_MAP = {
 }
 CAT_SET = set(AGENCY_MAP.keys())
 
-# Susun daftar kategori untuk prompt SYSTEM agar konsisten
 _ALLOWED_CATS = " | ".join([
     '"jalan_berlubang"',
     '"lampu_jalan_mati"',
@@ -150,7 +148,6 @@ def apply_unknown_threshold(data: dict, thr: float) -> dict:
         out["category"] = "tidak_tahu"
     return out
 
-# ====== OpenRouter ======
 def _post_openrouter(model: str, prompt: str) -> tuple[int, str | None, str | None]:
     if not OPENROUTER_API_KEY:
         return (401, None, "Missing OPENROUTER_API_KEY")
